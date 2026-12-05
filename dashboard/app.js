@@ -1,5 +1,4 @@
-// Renders window.RADAR (written by main.ts from the sealed snapshot) and
-// re-runs the farm verdict from model.js whenever a slider moves.
+// Renders window.RADAR; sliders re-run farmVerdict from model.js.
 const verdictOf = window.LaunchModel.farmVerdict;
 const stepsOf = window.LaunchModel.farmSteps;
 const D = window.RADAR, M = D.metrics;
@@ -22,6 +21,9 @@ function refreshVerdicts() {
   $('depVal').textContent = (+$('deposit').value).toLocaleString('en-US');
   $('allocVal').textContent = $('alloc').value + '%';
   $('monthsVal').textContent = $('months').value + ' mo';
+  const fc = rows.filter(r => r.verdict === 'FARM').length;
+  if ($('farmN')) $('farmN').textContent = fc;
+  if ($('farmI')) $('farmI').textContent = fc;
 }
 function header() {
   $('title').textContent = `Launch Ledger: ${rows.length} pre-token protocols, ` +
@@ -33,7 +35,7 @@ function header() {
     [`×${M.starterMiss.toFixed(3)}`, 'starter miss: TVL × median multiple, same test'],
     [`${M.oddsBrier.toFixed(3)}`, `token-odds Brier held out (base rate ${M.baseBrier.toFixed(3)})`],
     [`${Math.round(M.rangeCover * 100)}%`, 'of later listings inside P25–P75 set on earlier ones'],
-    [`${M.watchCovered}/${M.watchTotal}`, `watchlist covered; ${M.farmCount} FARM verdicts of ${rows.length} ranked`],
+    [`${M.watchCovered}/${M.watchTotal}`, `watchlist covered; <span id="farmN">${rows.filter(r=>r.verdict==='FARM').length}</span> FARM verdicts of ${rows.length} ranked`],
   ].map(([b, s]) => `<div class="kpi"><b>${b}</b><span>${s}</span></div>`).join('');
   const L = M.lanes, pct = n => (100 * n / M.total).toFixed(1) + '%';
   $('ledger').innerHTML = [['l-watch', 'watchlist', L.watchlist],
@@ -46,17 +48,17 @@ function header() {
     `<span class="term">odds Brier ${M.oddsBrier.toFixed(3)}; ` +
     M.oddsTests.map(t => `${t[0]} ${t[1].toFixed(3)}`).join(' · ') + '</span>';
   const giants = M.giants.map(g => `${g.name} (${money(g.tvl / 1000)}, ${g.reason})`).join('; ');
-  $('integrity').textContent =
+  $('integrity').innerHTML =
     `Integrity: watchlist covered ${M.watchCovered}/${M.watchTotal} · ranks 1–${rows.length} ` +
     `contiguous · implied value never rises with rank · lanes sum to ${M.total} · ` +
-    `board checksum ${M.checksum} · ${M.farmCount} FARM verdicts at $2,500 / 10% / 12 mo. ` +
+    `board checksum ${M.checksum} · <span id="farmI">${rows.filter(r=>r.verdict==='FARM').length}</span> FARM verdicts sized to tier clearing 2x break-even (cap $100k), yield-aware net carry, 10 tx / 10% / 12 mo. ` +
     `Never ranked, however large: ${giants}.`;
   $('foot').textContent =
     'Model: value = TVL × fitted multiple (size spline + category + 7-day growth, ' +
     'Huber-ridge, every term drop-one tested leave-one-out and walk-forward; age and ' +
     'chains add-one tested and rejected); odds from peer size, age, growth and category ' +
     'token rate, drop-one Brier tested; implied = value × odds. Farm verdicts net gas, ' +
-    '1% carry, time at $15/hr vs the reader’s deposit, drop share, hold. ' +
+    '10 transactions of gas at 12 mo, net carry 4% opportunity cost minus category deposit yield, time at $15/hr, sized to tier clearing 2x break-even up to $100k; FARM needs $20/hr, 1.4x cost cover, 35% odds, $15M TVL. ' +
     'Implied is this board’s claim, not a launch prediction.';
   for (const c of D.cats) $('cat').insertAdjacentHTML('beforeend',
     `<option>${c}</option>`);
@@ -98,8 +100,7 @@ function detail() {
   const parts = r.parts.map((x, i) => [partNames[i], x]).filter(([, x]) => x !== 0);
   const rankLo = rows.filter(q => q.impliedK > r.hiK).length + 1;
   const rankHi = rows.filter(q => q.impliedK > r.loK).length + 1;
-  // Size-curve plot: fit-set scatter (TVL vs traded multiple, log-log),
-  // the fitted spline for a median category, and this protocol marked.
+  // size-curve plot: fit-set scatter, fitted spline, this protocol ringed
   const X = l => 8 + (l - 6.6) / 3 * 284, Y = m =>
     108 - (Math.log10(Math.max(m, 0.02)) + 1.7) / 3 * 100;
   const dots = M.scatter.map(([l, m]) =>
@@ -129,7 +130,7 @@ function detail() {
     <h3>Farm verdict: ${v.verdict}</h3>
     <p>Gross $${Math.round(v.gross)} − gas $${Math.round(v.gas)} − carry $${Math.round(v.carry)}
     − time ${v.hours.toFixed(1)}h = <b>net $${Math.round(v.net)} ($${v.netHour.toFixed(1)}/hr)</b>
-    at $${opts().deposit.toLocaleString('en-US')}, ${opts().allocPct}% drop share, ${opts().months} months.</p>
+    at sized $${v.deposit.toLocaleString('en-US')} (break-even ${isFinite(v.breakeven) ? '$' + Math.round(v.breakeven).toLocaleString('en-US') : 'never'}), ${v.tx} tx, ${opts().allocPct}% drop share, ${opts().months} months.</p>
     <h3>Farm plan</h3><ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol>`;
 }
 for (const id of ['q', 'cat', 'verdict', 'watchOnly'])
@@ -141,7 +142,7 @@ for (const th of document.querySelectorAll('th[data-sort]'))
     sortDir = sortKey === k ? -sortDir : 1; sortKey = k; render(); };
 // Deep links for screenshots: #detail=<slug>, #verdict=FARM, #watch=1
 const hash = new URLSearchParams(location.hash.slice(1));
-header(); refreshVerdicts();
+refreshVerdicts(); header();
 if (hash.get('verdict')) $('verdict').value = hash.get('verdict');
 if (hash.get('watch')) $('watchOnly').checked = true;
 if (hash.get('detail')) {

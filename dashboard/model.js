@@ -1,9 +1,7 @@
-// Launch Ledger model: every number recomputed from the sealed snapshot.
-// Value: log(mcap/TVL) Huber-ridge on a size spline, category and growth;
-// every term is drop-one tested leave-one-out AND walk-forward, and age /
-// chains are add-one tested and rejected. Odds: logistic peer record with
-// size curvature and missing-data flags, drop-one Brier tested.
-// Implied = fitted value x odds. Farm net of gas/carry/time.
+// Every number recomputed from the sealed snapshot. Value: log(mcap/TVL)
+// Huber-ridge (size spline, category, growth), each term drop-one tested
+// LOO + walk-forward, age/chains add-one rejected. Odds: logistic peer
+// record, drop-one Brier tested. Implied = value x odds.
 const SET_ASIDE_CATS = new Set(['Bridge','Canonical Bridge','Liquid Staking',
   'Liquid Restaking','Restaked BTC','CEX']);
 const EXCHANGES = ['Binance','Coinbase','Bybit','Kraken','Bitget','OKX','Bitfinex','Gemini'];
@@ -25,7 +23,6 @@ function ageYears(p, asOf) {
   const d = (Date.parse(asOf) - Date.parse(p.listed_at)) / 31557600000;
   return clip(d, 0, 15);
 }
-// ridge (Gaussian elimination)
 function solve(A, b) {
   const n = b.length, M = A.map((r, i) => [...r, b[i]]);
   for (let c = 0; c < n; c++) {
@@ -48,7 +45,7 @@ function ridgeFit(X, y, lambda = 0.3, weights = null) {
   return solve(A, b);
 }
 const dot = (w, x) => w.reduce((s, v, i) => s + v * x[i], 0);
-// value features; category = shrunk train-only mean
+// category = shrunk train-only mean
 function catEffects(train) {
   const by = new Map(); let all = [];
   for (const p of train) { const r = Math.log(p.mcap_usd / p.tvl_usd); all.push(r);
@@ -59,8 +56,7 @@ function catEffects(train) {
   return { mu, eff };
 }
 const TERMS = {
-  // size spline: log-TVL with knots at $10M / $100M / $1B; a quadratic
-  // size curve is drop-one tested against it and loses on both tests.
+  // size spline, knots $10M/$100M/$1B (quadratic tested, loses both)
   size:     (p) => { const z = Math.log10(p.tvl_usd) - 8;
     return [z, Math.max(0, z + 1), Math.max(0, z), Math.max(0, z - 1)]; },
   category: (p, asOf, ctx) => [ctx.eff.get(p.category) || 0],
@@ -77,7 +73,7 @@ function fitValue(train, terms, asOf, noise) {
   const X = design(train, terms, asOf, ctx);
   const y = train.map(p => Math.log(p.mcap_usd / p.tvl_usd));
   let w = ridgeFit(X, y);
-  // Two Huber reweightings: a few traded outliers must not bend the curve.
+  // two Huber reweightings vs traded outliers
   for (let it = 0; it < 2; it++) {
     const res = y.map((v, i) => v - dot(w, X[i]));
     const med = median(res);
@@ -107,16 +103,13 @@ function walkMiss(traded, terms, asOf, noise) {
   const model = fitValue(dated.slice(0, cut), terms, asOf, noise);
   return missOf(dated.slice(cut).map(p => [model.predict(p), p.mcap_usd]));
 }
-// odds: logistic peer record, 5-fold Brier, drop-one tested by group.
-// Features: size + size curvature, age (+ unreported flag), growth
-// (+ unreported flag), chains, shrunk category token rate, size x age.
+// odds: logistic peer record, 5-fold Brier, drop-one by group
 const ODDS_GROUPS = { size: [1, 2, 8], age: [3, 4, 8], growth: [5, 6],
                       category: [7] };
 function oddsFeatures(p, asOf, catRate) {
   const z = Math.log10(p.tvl_usd) - 8, a = ageYears(p, asOf);
   const ageF = Math.log1p(a ?? 1);
-  // Chains were tested in the odds model and dropped: Brier improved
-  // without them, so they enter neither the odds nor the value model.
+  // chains tested in odds, dropped (Brier improved without)
   return [1, z, z * z, ageF, a == null ? 1 : 0,
           clip(p.change_7d ?? 0, -60, 60) / 100, p.change_7d == null ? 1 : 0,
           catRate.get(p.category) ?? 0, z * ageF];
@@ -148,7 +141,6 @@ function brier(rows, asOf, drop = null) {
   }
   return se / rows.length;
 }
-// farm economics, net of gas/carry/time
 const L2 = new Set(['Arbitrum','Base','Optimism','Polygon','zkSync Era','Linea',
   'Scroll','Blast','Mantle','Solana','BSC','Avalanche','Sui','Aptos','Near']);
 function gasUsd(p) {
@@ -190,17 +182,43 @@ const CATEGORY_ACTION = {
   'Indexes': 'buy its index token and hold it through a rebalance',
   'Interest Rate Derivatives': 'take a small fixed-rate position and hold to maturity',
 };
+// Deposit yield %/yr by category (conservative): vault deposits earn most
+// of the 4% opportunity cost back, idle funds nothing. Net carry =
+// max(0.2%, 4% - yield): yield-bearing giants can clear costs sized up.
+const YIELD = { 'Risk Curators': 3.6, 'Lending': 3.6, 'Yield': 3.6,
+  'Yield Aggregator': 3.4, 'RWA': 3.8, 'CeDeFi': 3.4, 'Basis Trading': 3.4,
+  'Onchain Capital Allocator': 3.4, 'Stablecoin Wrapper': 3.2, 'Farm': 3,
+  'Staking Pool': 3.2, 'Uncollateralized Lending': 3.2, 'Dexs': 3,
+  'Liquidity Manager': 3, 'Leveraged Farming': 3, 'Restaking': 2.8,
+  'Collateral Markets': 2.8, 'CDP Manager': 2.4, 'CDP': 2,
+  'Dual-Token Stablecoin': 2, 'Anchor BTC': 1.5, 'Decentralized BTC': 1,
+  'Indexes': 1, 'Governance Incentives': 1, 'Insurance': 0.5 };
 function farmVerdict(row, opts = {}) {
-  const deposit = opts.deposit ?? 2500, alloc = (opts.allocPct ?? 10) / 100;
+  const base = opts.deposit ?? 2500, alloc = (opts.allocPct ?? 10) / 100;
   const months = opts.months ?? 12;
+  // 10 tx at 12mo (approve, 3 staged, quarterly top-ups, claim, exit;
+  // monthly checks off-chain), 1.5h. Break-even = fixed/(gross-net carry
+  // rate); tier clearing 2x break-even, cap $100k. Gross under carry: SKIP.
+  const tx = Math.round(6 + months / 3), gas = gasUsd(row) * tx;
+  const hours = 0.5 + months / 12, timeCost = hours * 15;
+  const carryRate = Math.max(0.002, 0.04 - (YIELD[row.category] || 0) / 100)
+    * months / 12;
+  const grossRate = row.implied * alloc / row.tvl;
+  const breakeven = grossRate > carryRate
+    ? (gas + timeCost) / (grossRate - carryRate) : Infinity;
+  const tiers = [2500, 5000, 10000, 25000, 50000, 100000];
+  const deposit = breakeven <= 100000
+    ? Math.max(base, tiers.find(t => t >= breakeven * 2) ?? 100000) : base;
   const gross = row.implied * alloc * deposit / (row.tvl + deposit);
-  const gas = gasUsd(row) * 6, carry = deposit * 0.01 * months / 12; // net of vault yield
-  const hours = 1 + months / 12, timeCost = hours * 15;
+  const carry = deposit * carryRate;
   const net = gross - gas - carry - timeCost;
   const netHour = net / hours;
+  // FARM bar: $20/hr, gross >=1.4x all costs, odds >=35%, TVL >=$15M;
+  // positive rows below it are speculative THIN only.
   const verdict = net <= 0 ? 'SKIP' : (row.growth ?? 0) < -15 ? 'WAIT'
-    : netHour >= 5 ? 'FARM' : 'THIN';
-  return { gross, gas, carry, hours, net, netHour, verdict };
+    : netHour >= 20 && gross >= 1.4 * (gas + carry + timeCost) &&
+      row.odds >= 0.35 && row.tvl >= 15000000 ? 'FARM' : 'THIN';
+  return { gross, gas, carry, hours, net, netHour, verdict, deposit, breakeven, tx };
 }
 function farmSteps(p, row, asOf) {
   const chain = (p.chains || ['its main chain'])[0];
@@ -209,31 +227,32 @@ function farmSteps(p, row, asOf) {
   const gas = gasUsd(p).toFixed(2);
   const v = farmVerdict(row);
   const review = new Date(Date.parse(asOf) + 365 * 86400000).toISOString().slice(0, 10);
+  const amt = '$' + v.deposit.toLocaleString('en-US');
   const sizing = v.verdict === 'SKIP'
-    ? `Do not deposit for the drop alone at $2,500: the expected share does not cover gas, carry and time. If you use ${p.name} anyway, keep it in one wallet on ${chain} and budget about $${gas} gas per transaction.`
+    ? `Do not deposit for the drop alone: at any size up to $100,000 the expected share does not cover gas, net carry and time. If you use ${p.name} anyway, keep it in one wallet on ${chain} and budget about $${gas} gas per transaction.`
     : v.verdict === 'WAIT'
-    ? `Wait for the 7-day TVL change to recover above -15% before bridging $2,500 to ${chain}; then keep it in one wallet for ${p.name} and budget about $${gas} gas per transaction.`
-    : `Bridge $2,500 to ${chain} and keep it in one wallet for ${p.name}; budget about $${gas} gas per transaction on that chain.`;
+    ? `Wait for the 7-day TVL change to recover above -15% before bridging ${amt} to ${chain} (break-even size $${Math.round(v.breakeven).toLocaleString('en-US')}); then keep it in one wallet for ${p.name}, about $${gas} gas per transaction.`
+    : v.verdict === 'THIN'
+    ? `Speculative only: bridge at most ${amt} to ${chain} and keep it in one wallet for ${p.name}; expected share is positive but below the FARM bar (net/hr, cost cover, odds or TVL), about $${gas} gas per transaction.`
+    : `Bridge ${amt} to ${chain} and keep it in one wallet for ${p.name}; that tier clears 2x the $${Math.round(v.breakeven).toLocaleString('en-US')} break-even size, about $${gas} gas per transaction.`;
   return [
     sizing,
     `Use one fresh wallet for ${p.name} only, funded on ${chain}; keep the seed offline and never reuse a wallet that farmed a rival protocol.`,
     `On ${p.name}, ${action}; first position ~20 minutes with approvals, about $${gas} gas per transaction.`,
-    `Split the $2,500 into three deposits a week apart so the position history reads as sustained use, not a one-day snapshot chase.`,
-    `Hold 12 months, top up monthly; net carry 1% after vault yield ≈ $25 on $2,500, against $${Math.round(v.gross)} expected gross share.`,
-    `One genuine interaction weekly (~5 min, ~2.0 hours over the year) so use looks sustained, not one-day.`,
+    `Split the ${amt} into three deposits a week apart so the position history reads as sustained use, not a one-day snapshot chase.`,
+    `Hold 12 months, top up quarterly; net carry after deposit yield ≈ $${Math.round(v.carry)} on ${amt}, against $${Math.round(v.gross)} expected gross share.`,
+    `Check monthly off-chain (~5 min); ${v.tx} transactions and ~1.5 hours over the year, so use looks sustained, not one-day.`,
     `Watch TVL weekly: pause deposits if 7-day change < -15% twice running (verdict WAIT); resume only after two flat or rising weeks.`,
     `Keep a dated log of deposits, interactions and gas spent; if eligibility is ever disputed, the log plus the wallet history is the evidence.`,
     `Review by ${review}; if a token is announced, check eligibility from this wallet first and claim before any deadline. Expected $${Math.round(v.net)} net of gas, carry and time ($${v.netHour.toFixed(1)}/hr).`,
   ];
 }
-// whole board from snapshot
 function buildBoard(snapshot) {
   const asOf = snapshot.as_of, protocols = snapshot.protocols;
   const watch = new Set(snapshot.watchlist);
   const traded = protocols.filter(p => hasToken(p) && p.mcap_usd >= 1000000 &&
     p.mcap_usd / p.tvl_usd >= 0.02 && p.mcap_usd / p.tvl_usd <= 20);
-  // Noise control: median of 9 deterministic Fisher-Yates shuffles of growth.
-  // A single shuffle can win a test by luck; the median shuffle must not.
+  // noise control: median of 9 deterministic growth shuffles
   const noiseMaps = [];
   for (let s = 0; s < 9; s++) {
     let seed = 123456789 + s * 7919;
@@ -248,9 +267,7 @@ function buildBoard(snapshot) {
     noiseMaps.push(map);
   }
   const noise = noiseMaps[0];
-  // The shipped value terms, each drop-one tested on BOTH held-out tests;
-  // age and chains are add-one tested and rejected on both. Regularisation
-  // (ridge 0.3, category shrinkage 16, Huber) was chosen on these tests.
+  // shipped terms drop-one tested on both; age/chains add-one rejected
   const kept = ['size', 'category', 'growth'];
   const fullLoo = looMiss(traded, kept, asOf, noise).miss;
   const fullWalk = walkMiss(traded, kept, asOf, noise);
@@ -280,8 +297,7 @@ function buildBoard(snapshot) {
     return [p.tvl_usd * median(others.map(q => q.mcap_usd / q.tvl_usd)), p.mcap_usd]; }));
   const residuals = loo.preds.map(([a, b]) => Math.log(b / a));
   const r25 = quantile(residuals, 0.25), r75 = quantile(residuals, 0.75);
-  // Honest range test: P25-P75 set on the earliest 60% of dated traded
-  // protocols (their LOO residuals), coverage measured on the later 40%.
+  // range: P25-P75 set on earliest 60%, coverage on later 40%
   const datedRes = traded.map((p, i) => [p.listed_at, residuals[i]])
     .filter(([d]) => d).sort((a, b) => a[0] < b[0] ? -1 : 1);
   const cutRes = Math.floor(datedRes.length * 0.6);
@@ -310,9 +326,8 @@ function buildBoard(snapshot) {
     if (watch.has(p.slug)) lanes.watchlist++; else lanes.ranked++;
     const fitted = value.predict(p), pr = odds(p);
     const implied = Math.max(1, Math.round(fitted * pr));
-    // Nearest priced peers from the same 101-protocol fit set the value
-    // model was held out on, so every peer multiple is a real traded one.
-    const peers = traded
+    // nearest priced peers from the fit set (real traded multiples)
+    const peers = traded.filter(q => q.mcap_usd / q.tvl_usd >= 0.2)
       .map(q => ({ q, d: Math.abs(Math.log10(q.tvl_usd / p.tvl_usd))
         + (q.category === p.category ? 0 : 0.5) }))
       .sort((a, b) => a.d - b.d).slice(0, 3)
@@ -338,8 +353,7 @@ function buildBoard(snapshot) {
     watchCovered: rows.filter(r => r.watch).length,
     looMiss: loo.miss, walkMiss: walk, starterMiss, rangeCover,
     oddsBrier, baseBrier, kept, termTests, noiseTest, oddsTests,
-    // Size curve for the detail plot: fitted multiple at a TVL grid for a
-    // median-category, flat-growth protocol, plus the fit-set scatter.
+    // size curve + fit-set scatter for detail plot
     curve: [6.7, 7, 7.5, 8, 8.5, 9, 9.5].map(l =>
       [l, +(value.predict({ tvl_usd: 10 ** l, category: null,
         change_7d: 0, chains: [] }) / 10 ** l).toFixed(3)]),
@@ -351,5 +365,4 @@ function buildBoard(snapshot) {
     farmCount: rows.filter(r => r.verdict === 'FARM').length };
   return { rows, metrics, asOf, floor: snapshot.floor_usd };
 }
-
 globalThis.LaunchModel = { buildBoard, farmVerdict, farmSteps, hasToken, setAsideReason };

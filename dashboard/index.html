@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launch Ledger — pre-token radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="mast">
+    <div>
+      <h1 id="title">Launch Ledger</h1>
+      <p class="sub" id="subtitle">Pre-token protocols ranked by implied launch value.
+      A protocol below records no token on DefiLlama; that is not proof it has none.</p>
+    </div>
+    <div class="asof" id="asof"></div>
+  </div>
+  <section class="kpis" id="kpis" aria-label="Held-out evidence"></section>
+  <section class="ledger" id="ledger" aria-label="Protocol accounting"></section>
+  <section class="terms" id="terms" aria-label="Term tests"></section>
+  <p class="integrity" id="integrity"></p>
+</header>
+<section class="controls" aria-label="Board controls">
+  <label>Search <input id="q" type="search" placeholder="name or slug"></label>
+  <label>Category <select id="cat"><option value="">All</option></select></label>
+  <label>Verdict <select id="verdict"><option value="">All</option>
+    <option>FARM</option><option>THIN</option><option>WAIT</option><option>SKIP</option></select></label>
+  <label class="check"><input id="watchOnly" type="checkbox"> Watchlist only</label>
+  <label>Deposit $<span id="depVal">2,500</span>
+    <input id="deposit" type="range" min="100" max="20000" step="100" value="2500"></label>
+  <label>Drop share <span id="allocVal">10%</span>
+    <input id="alloc" type="range" min="1" max="20" step="1" value="10"></label>
+  <label>Hold <span id="monthsVal">12 mo</span>
+    <input id="months" type="range" min="3" max="24" step="1" value="12"></label>
+  <span class="count" id="count"></span>
+</section>
+<main>
+  <table id="board">
+    <thead><tr>
+      <th data-sort="rank">#</th><th data-sort="name">Protocol</th>
+      <th data-sort="category">Category</th><th data-sort="tvl" class="num">TVL</th>
+      <th data-sort="growth" class="num">7d</th><th data-sort="age" class="num">Age</th>
+      <th data-sort="value" class="num">Launch value</th><th data-sort="odds" class="num">Odds</th>
+      <th data-sort="implied" class="num">Implied</th><th class="num">P25–P75</th>
+      <th data-sort="netHour" class="num">Net/hr</th><th>Verdict</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <aside id="detail" aria-label="Protocol detail"></aside>
+</main>
+<footer id="foot"></footer>
+<script src="data.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

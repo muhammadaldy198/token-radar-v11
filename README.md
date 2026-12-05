@@ -19,8 +19,12 @@ the peer record (size, age, growth, category token rate), drop-one tested
 by held-out Brier. Implied value is launch value × odds, shown with a
 P25–P75 range whose coverage is measured on later listings, a rank range,
 nearest priced peers, and a size-curve plot of the fit set. Farm verdicts
-are net of gas, carry and time and re-run from the reader's deposit,
-drop-share and hold sliders.
+are net of gas (10 transactions at 12 months), yield-aware carry (4%
+opportunity cost minus category deposit yield) and time, sized to the
+tier clearing twice break-even up to $100,000; FARM also needs $20/hr,
+1.4x cost cover, 35% token odds and $15M TVL, so positive but
+speculative rows read THIN. Verdicts re-run from the reader's deposit
+floor, drop-share and hold sliders.
 
 Run with Node 22: `node main.ts` reads `/input/snapshot.json` and writes
 `board.json`, `dashboard/`, `screenshots/` and `dossier.json` to
